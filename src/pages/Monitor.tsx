@@ -1,0 +1,208 @@
+import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { initFaceLandmarker, detectFace, closeFaceLandmarker } from '../services/vision/faceLandmarkService'
+import { computeFeatures } from '../services/vision/featureExtractionService'
+import { BlinkTracker, type Metrics } from '../services/fatigue/blinkTracker'
+import { FatigueEstimator, type Inference } from '../services/fatigue/fatigueInferenceService'
+import { maybeAlert, resetAlerts } from '../services/alerts/alertService'
+import { readSettings } from '../services/storage/settingsStore'
+import { saveSession } from '../services/storage/sessionStore'
+
+const EYES = [33, 160, 158, 133, 153, 144, 362, 385, 387, 263, 373, 380]
+const MOUTH = [13, 14, 78, 308]
+const EMPTY: Metrics = { ear: null, mar: null, closed: false, longClosure: false, blinks: 0, yawns: 0, ok: false }
+const NO_INF: Inference = { level: 'INSUFFICIENT DATA', score: null, perclos: null, confidence: 0 }
+
+export default function Monitor() {
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const streamRef = useRef<MediaStream | null>(null)
+  const rafRef = useRef(0)
+  const lastTime = useRef(-1)
+  const lastPush = useRef(0)
+  const tracker = useRef(new BlinkTracker())
+  const estimator = useRef(new FatigueEstimator())
+  const startedAt = useRef<number | null>(null)
+  const peak = useRef(0)
+  const alertCount = useRef(0)
+  const [status, setStatus] = useState<'idle' | 'loading' | 'running'>('idle')
+  const [m, setM] = useState<Metrics>(EMPTY)
+  const [inf, setInf] = useState<Inference>(NO_INF)
+  const [alert, setAlert] = useState<string | null>(null)
+  const [needConsent, setNeedConsent] = useState(false)
+  const [err, setErr] = useState('')
+
+  function stop() {
+    cancelAnimationFrame(rafRef.current)
+    streamRef.current?.getTracks().forEach((t) => t.stop())
+    streamRef.current = null
+    if (videoRef.current) videoRef.current.srcObject = null
+    closeFaceLandmarker()
+    const t0 = startedAt.current
+    if (t0 !== null) {
+      const dur = Math.round((Date.now() - t0) / 1000)
+      if (dur >= 5) {
+        saveSession({ id: t0, durationSec: dur, blinks: tracker.current.blinks, yawns: tracker.current.yawns, alerts: alertCount.current, peakRisk: peak.current })
+      }
+      startedAt.current = null
+    }
+    setM(EMPTY)
+    setInf(NO_INF)
+    setStatus('idle')
+  }
+
+  function loop() {
+    const v = videoRef.current
+    const c = canvasRef.current
+    if (v && c && v.readyState >= 2 && v.currentTime !== lastTime.current) {
+      lastTime.current = v.currentTime
+      c.width = v.videoWidth
+      c.height = v.videoHeight
+      const ctx = c.getContext('2d')
+      const now = performance.now()
+      const pts = detectFace(v, now)
+      ctx?.clearRect(0, 0, c.width, c.height)
+      const f = pts ? computeFeatures(pts, c.width, c.height) : null
+      if (pts && ctx) {
+        const dot = (i: number, color: string) => {
+          ctx.fillStyle = color
+          ctx.beginPath()
+          ctx.arc(pts[i].x * c.width, pts[i].y * c.height, 3, 0, Math.PI * 2)
+          ctx.fill()
+        }
+        EYES.forEach((i) => dot(i, '#48D9E9'))
+        MOUTH.forEach((i) => dot(i, '#6687FF'))
+      }
+      const next = tracker.current.update(now, f ? f.ear : null, f ? f.mar : null, !!f)
+      estimator.current.push(now, next.ok, next.closed, next.yawns)
+      const r = estimator.current.infer(now, next.longClosure)
+      if (r.score !== null) peak.current = Math.max(peak.current, r.score)
+      if (r.level === 'HIGH') {
+        const msg = maybeAlert(now)
+        if (msg) {
+          alertCount.current++
+          setAlert(msg)
+        }
+      }
+      if (now - lastPush.current > 200) {
+        lastPush.current = now
+        setM(next)
+        setInf(r)
+      }
+    }
+    rafRef.current = requestAnimationFrame(loop)
+  }
+
+  async function start() {
+    setErr('')
+    if (!readSettings().consent) {
+      setNeedConsent(true)
+      return
+    }
+    setNeedConsent(false)
+    setStatus('loading')
+    try {
+      streamRef.current = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false })
+    } catch (e) {
+      setErr((e as DOMException).name === 'NotAllowedError'
+        ? 'Camera permission was denied. Allow it in your browser settings and try again.'
+        : 'Camera is not available on this device.')
+      setStatus('idle')
+      return
+    }
+    try {
+      await initFaceLandmarker()
+    } catch {
+      setErr('Face model failed to load. Check that public/models and public/wasm exist.')
+      stop()
+      return
+    }
+    const v = videoRef.current
+    if (v && streamRef.current) {
+      v.srcObject = streamRef.current
+      await v.play()
+    }
+    tracker.current.reset()
+    estimator.current.reset(performance.now())
+    resetAlerts()
+    peak.current = 0
+    alertCount.current = 0
+    startedAt.current = Date.now()
+    setAlert(null)
+    setStatus('running')
+    rafRef.current = requestAnimationFrame(loop)
+  }
+
+  useEffect(() => () => {
+    cancelAnimationFrame(rafRef.current)
+    streamRef.current?.getTracks().forEach((t) => t.stop())
+    closeFaceLandmarker()
+  }, [])
+
+  const on = status === 'running'
+  const val = (x: number | null) => (!on ? '-' : x === null ? 'INSUFFICIENT DATA' : x.toFixed(2))
+  const levelCls = inf.level === 'HIGH' ? 'text-crit' : inf.level === 'ELEVATED' ? 'text-warn' : inf.level === 'LOW' ? 'text-ok' : ''
+  const cards: [string, string, string][] = [
+    ['Face detection', !on ? '-' : m.ok ? 'Face detected' : 'No face', on && m.ok ? 'text-ok' : ''],
+    ['Eye state', !on || !m.ok ? '-' : m.longClosure ? 'LONG CLOSURE' : m.closed ? 'Closed' : 'Open', m.longClosure ? 'text-crit' : ''],
+    ['Eye aspect ratio (EAR)', val(m.ear), ''],
+    ['Mouth aspect ratio (MAR)', val(m.mar), ''],
+    ['Blinks', on ? String(m.blinks) : '-', ''],
+    ['Yawns', on ? String(m.yawns) : '-', ''],
+    ['Signal quality', !on ? '-' : Math.round(inf.confidence * 100) + '%', m.ok ? 'text-ok' : 'text-warn'],
+    ['PERCLOS-like (30s)', !on ? '-' : inf.perclos === null ? 'INSUFFICIENT DATA' : Math.round(inf.perclos * 100) + '%', ''],
+    ['Risk score', !on ? '-' : inf.score === null ? 'INSUFFICIENT DATA' : Math.round(inf.score * 100) + '%', levelCls],
+    ['Fatigue indicators', on ? inf.level : '-', levelCls],
+  ]
+
+  return (
+    <div>
+      <h1 className="text-2xl mb-3">Live monitoring</h1>
+      <div className="panel mb-4 border-l-4 border-l-warn">
+        <p className="text-sm text-muted">
+          Browsers cannot guarantee camera access when the tab is hidden or the phone is locked.
+          Mount the phone safely and never use it while driving.
+        </p>
+      </div>
+      {alert && (
+        <div role="alert" className="panel mb-4 border border-crit text-crit flex justify-between gap-3">
+          <span>{alert}</span>
+          <button onClick={() => setAlert(null)} className="underline">Dismiss</button>
+        </div>
+      )}
+      <div className="panel mb-4">
+        <div className="relative aspect-[4/3] bg-black rounded-xl overflow-hidden grid place-items-center">
+          <video ref={videoRef} playsInline muted className={'absolute inset-0 w-full h-full object-cover -scale-x-100 ' + (on ? '' : 'hidden')} />
+          <canvas ref={canvasRef} className={'absolute inset-0 w-full h-full object-cover -scale-x-100 ' + (on ? '' : 'hidden')} />
+          {!on && (
+            <p className="text-muted text-center p-4">
+              {status === 'loading' ? 'Loading face model...' : 'Camera is off. Video stays on this device and is never uploaded.'}
+            </p>
+          )}
+        </div>
+        {err && <p className="text-crit mt-3">{err}</p>}
+        {needConsent && (
+          <p className="text-warn mt-3">
+            Turn on Monitoring consent in <Link to="/settings" className="underline">Safety settings</Link> first.
+          </p>
+        )}
+        <div className="mt-3">
+          {status === 'idle'
+            ? <button onClick={start} className="bg-cyan text-bg px-4 py-2 rounded-xl font-medium">Start camera</button>
+            : <button onClick={stop} className="bg-crit text-white px-4 py-2 rounded-xl">Stop monitoring</button>}
+        </div>
+      </div>
+      <div className="grid gap-3 grid-cols-2 md:grid-cols-4">
+        {cards.map(([k, v, cls]) => (
+          <div key={k} className="panel">
+            <div className="text-xs uppercase tracking-wide text-muted">{k}</div>
+            <div className={'font-head mt-1 ' + cls}>{v}</div>
+          </div>
+        ))}
+      </div>
+      <p className="text-sm text-muted mt-3">
+        Demonstration baseline with uncalibrated thresholds. This is not a trained or validated model and not a safety system.
+      </p>
+    </div>
+  )
+}
