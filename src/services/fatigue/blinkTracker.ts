@@ -10,7 +10,7 @@ export type Metrics = {
 
 // Uncalibrated demonstration thresholds. Not clinically validated.
 const EAR_CLOSED = 0.21
-const MAR_YAWN = 0.6
+const MAR_YAWN = 0.45
 
 export class BlinkTracker {
   blinks = 0
@@ -45,7 +45,7 @@ export class BlinkTracker {
 
     if (mar > MAR_YAWN) {
       if (this.yawnSince === null) this.yawnSince = t
-      else if (!this.yawnCounted && t - this.yawnSince >= 1500) {
+      else if (!this.yawnCounted && t - this.yawnSince >= 1000) {
         this.yawns++
         this.yawnCounted = true
       }
@@ -56,3 +56,4 @@ export class BlinkTracker {
     return { ear, mar, closed, longClosure, blinks: this.blinks, yawns: this.yawns, ok: true }
   }
 }
+
