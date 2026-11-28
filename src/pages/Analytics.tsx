@@ -1,7 +1,7 @@
-import { loadSessions } from '../services/storage/sessionStore'
+import { useSessions } from '../hooks/useSessions'
 
 export default function Analytics() {
-  const sessions = loadSessions()
+  const sessions = useSessions() ?? []
   if (!sessions.length) {
     return (
       <div>
@@ -68,3 +68,4 @@ export default function Analytics() {
     </div>
   )
 }
+

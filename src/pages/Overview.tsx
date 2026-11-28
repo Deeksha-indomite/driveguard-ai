@@ -1,10 +1,10 @@
 import { Link } from 'react-router-dom'
 import { useOnline } from '../hooks/useOnline'
-import { loadSessions } from '../services/storage/sessionStore'
+import { useSessions } from '../hooks/useSessions'
 
 export default function Overview() {
   const online = useOnline()
-  const sessions = loadSessions()
+  const sessions = useSessions() ?? []
   const alerts = sessions.reduce((a, s) => a + s.alerts, 0)
   const cards = [
     ['Fatigue risk', 'NOT MONITORING'],
@@ -43,3 +43,4 @@ export default function Overview() {
     </div>
   )
 }
+

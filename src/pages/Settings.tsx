@@ -1,4 +1,5 @@
 import { useLocalStorage } from '../hooks/useLocalStorage'
+import { clearSessions } from '../services/storage/sessionStore'
 
 type Key = 'consent' | 'speech' | 'vibrate' | 'shareLocation'
 const toggles: { k: Key; label: string; hint: string }[] = [
@@ -33,8 +34,9 @@ export default function Settings() {
       <div className="panel">
         <h2 className="text-lg mb-2">Local data</h2>
         <p className="text-muted mb-3">Only metadata is stored. No video is saved or uploaded.</p>
-        <button className="bg-crit text-white px-4 py-2 rounded-xl" onClick={() => { if (confirm('Delete all local data?')) { localStorage.clear(); location.reload() } }}>Delete all local data</button>
+        <button className="bg-crit text-white px-4 py-2 rounded-xl" onClick={async () => { if (confirm('Delete all local data?')) { await clearSessions(); localStorage.clear(); location.reload() } }}>Delete all local data</button>
       </div>
     </div>
   )
 }
+
