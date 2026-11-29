@@ -1,13 +1,40 @@
 import { useState } from 'react'
 import { overpassProvider, type RestStop } from '../services/location/restStopProvider'
+import RestMap from '../components/maps/RestMap'
+
+const FILTERS: [string, string[]][] = [
+  ['All', []],
+  ['Rest / services', ['Rest area', 'Service area']],
+  ['Petrol / diesel', ['Fuel station']],
+  ['EV charging', ['EV charging']],
+]
 
 export default function RestStops() {
   const [stops, setStops] = useState<RestStop[] | null>(null)
+  const [pos, setPos] = useState<{ lat: number; lon: number } | null>(null)
   const [radius, setRadius] = useState(10000)
+  const [filter, setFilter] = useState(0)
+  const [place, setPlace] = useState('')
+  const [selected, setSelected] = useState<string | null>(null)
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
 
-  function search() {
+  async function runSearch(lat: number, lon: number) {
+    setPos({ lat, lon })
+    setSelected(null)
+    setMsg('Searching around ' + lat.toFixed(4) + ', ' + lon.toFixed(4) + ' (up to 30 seconds)...')
+    try {
+      const r = await overpassProvider.find(lat, lon, radius)
+      setStops(r)
+      setMsg('Searched around ' + lat.toFixed(4) + ', ' + lon.toFixed(4) + ' - found ' + r.length + ' places. ' + (overpassProvider.note ?? ''))
+    } catch (e) {
+      setStops(null)
+      setMsg(navigator.onLine ? 'Could not load places: ' + (e as Error).message + '. Try again in a minute.' : 'You are offline. Search needs internet.')
+    }
+    setBusy(false)
+  }
+
+  function useMyLocation() {
     if (!navigator.geolocation) {
       setMsg('Geolocation is not supported on this device.')
       return
@@ -16,23 +43,37 @@ export default function RestStops() {
     setStops(null)
     setMsg('Getting your location...')
     navigator.geolocation.getCurrentPosition(
-      async (p) => {
-        setMsg('Searching nearby places...')
-        try {
-          setStops(await overpassProvider.find(p.coords.latitude, p.coords.longitude, radius))
-          setMsg('')
-        } catch {
-          setMsg(navigator.onLine ? 'Could not load places. Please try again.' : 'You are offline. Rest-stop search needs internet.')
-        }
-        setBusy(false)
-      },
+      (p) => runSearch(p.coords.latitude, p.coords.longitude),
       (e) => {
-        setMsg(e.code === 1 ? 'Location permission denied. Allow it in your browser settings.' : 'Location unavailable.')
+        setMsg(e.code === 1 ? 'Location permission denied. Allow it in browser settings, or search a place below.' : 'Location unavailable. Turn on device location, or search a place below.')
         setBusy(false)
       },
-      { timeout: 10000 }
+      { timeout: 15000 }
     )
   }
+
+  async function searchPlace() {
+    if (!place.trim()) return
+    setBusy(true)
+    setStops(null)
+    setMsg('Finding "' + place + '"...')
+    try {
+      const res = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q=' + encodeURIComponent(place))
+      const j = (await res.json()) as { lat: string; lon: string }[]
+      if (!j.length) {
+        setMsg('Place not found. Try a different name.')
+        setBusy(false)
+        return
+      }
+      await runSearch(parseFloat(j[0].lat), parseFloat(j[0].lon))
+    } catch {
+      setMsg('Could not look up that place. Check your internet connection.')
+      setBusy(false)
+    }
+  }
+
+  const cats = FILTERS[filter][1]
+  const shown = stops ? stops.filter((s) => cats.length === 0 || cats.includes(s.category)) : null
 
   return (
     <div>
@@ -52,37 +93,68 @@ export default function RestStops() {
             <option value={25000}>25 km</option>
           </select>
         </label>
-        <button onClick={search} disabled={busy} className="bg-cyan text-bg px-4 py-2 rounded-xl font-medium disabled:opacity-50">
-          Find rest stops near me
+        <button onClick={useMyLocation} disabled={busy} className="bg-cyan text-bg px-4 py-2 rounded-xl font-medium disabled:opacity-50">
+          Find places near me
         </button>
-        {msg && <p className="text-warn mt-3">{msg}</p>}
+        <div className="flex gap-2 mt-3">
+          <input
+            type="text"
+            value={place}
+            placeholder="Or type a place, e.g. Davanagere"
+            onChange={(e) => setPlace(e.target.value)}
+            className="flex-1 bg-bg2 border border-white/20 rounded-lg p-2"
+          />
+          <button onClick={searchPlace} disabled={busy} className="border border-white/20 px-4 py-2 rounded-xl disabled:opacity-50">Search</button>
+        </div>
+        {msg && <p className="text-warn mt-3 text-sm">{msg}</p>}
       </div>
-      {stops && stops.length === 0 && (
-        <div className="panel text-muted">No classified rest areas, service areas or fuel stations found in this radius. Try a larger radius.</div>
+      {pos && (
+        <div className="panel mb-4">
+          <RestMap center={pos} stops={shown ?? []} selectedId={selected} />
+        </div>
       )}
-      {stops && stops.length > 0 && (
+      {stops && (
+        <div className="flex gap-2 flex-wrap mb-3">
+          {FILTERS.map(([label], i) => (
+            <button key={label} onClick={() => setFilter(i)} className={'px-3 py-1.5 rounded-full text-sm border ' + (i === filter ? 'bg-cyan text-bg border-cyan' : 'border-white/20')}>
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+      {shown && shown.length === 0 && (
+        <div className="panel text-muted">Nothing of this type found in this radius. Try a larger radius or another filter.</div>
+      )}
+      {shown && shown.length > 0 && (
         <div className="space-y-3">
-          {stops.map((s) => (
-            <div key={s.id} className="panel flex justify-between items-center gap-3">
+          {shown.map((s) => (
+            <div key={s.id} className={'panel flex justify-between items-center gap-3 ' + (s.id === selected ? 'border-cyan' : '')}>
               <div>
                 <div className="font-head">{s.name}</div>
-                <div className="text-sm text-muted">{s.category} - {s.distanceKm.toFixed(1)} km away</div>
+                <div className="text-sm text-muted">
+                  {s.category} - {s.distanceKm.toFixed(1)} km away
+                  {s.category === 'Fuel station' && (s.fuels.length ? ' - ' + s.fuels.join(', ') : ' - fuel types not listed')}
+                </div>
               </div>
-              <a
-                className="border border-white/20 px-3 py-2 rounded-xl text-sm whitespace-nowrap"
-                target="_blank"
-                rel="noreferrer"
-                href={'https://www.openstreetmap.org/?mlat=' + s.lat + '&mlon=' + s.lon + '#map=17/' + s.lat + '/' + s.lon}
-              >
-                Open map
-              </a>
+              <div className="flex gap-2 flex-wrap justify-end">
+                <button onClick={() => setSelected(s.id)} className="border border-white/20 px-3 py-2 rounded-xl text-sm whitespace-nowrap">Show on map</button>
+                <a
+                  className="bg-cyan text-bg px-3 py-2 rounded-xl text-sm whitespace-nowrap"
+                  target="_blank"
+                  rel="noreferrer"
+                  href={'https://www.google.com/maps/dir/?api=1&destination=' + s.lat + ',' + s.lon}
+                >
+                  Directions
+                </a>
+              </div>
             </div>
           ))}
         </div>
       )}
       <p className="text-sm text-muted mt-4">
-        Places come from OpenStreetMap tags and are not safety-verified. Check the location on arrival before stopping.
+        Places and fuel types come from OpenStreetMap tags, which can be incomplete or out of date, and are not safety-verified. Confirm on arrival before stopping.
       </p>
     </div>
   )
 }
+
