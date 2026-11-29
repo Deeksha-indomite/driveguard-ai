@@ -6,6 +6,8 @@ import { BlinkTracker, type Metrics } from '../services/fatigue/blinkTracker'
 import { FatigueEstimator, type Inference } from '../services/fatigue/fatigueInferenceService'
 import { maybeAlert, resetAlerts } from '../services/alerts/alertService'
 import { readSettings } from '../services/storage/settingsStore'
+import { computePose } from '../services/vision/headPoseService'
+import { HeadPoseTracker, NO_POSE, type PoseMetrics } from '../services/fatigue/headPoseTracker'
 import { saveSession } from '../services/storage/sessionStore'
 import { openCamera } from '../services/camera/cameraService'
 import { buildSession } from '../services/fatigue/monitoringSessionService'
@@ -25,6 +27,7 @@ export default function Monitor() {
   const lastPush = useRef(0)
   const tracker = useRef(new BlinkTracker())
   const estimator = useRef(new FatigueEstimator())
+  const pose = useRef(new HeadPoseTracker())
   const startedAt = useRef<number | null>(null)
   const peak = useRef(0)
   const alertCount = useRef(0)
@@ -33,6 +36,7 @@ export default function Monitor() {
   const [status, setStatus] = useState<'idle' | 'loading' | 'running'>('idle')
   const [m, setM] = useState<Metrics>(EMPTY)
   const [inf, setInf] = useState<Inference>(NO_INF)
+  const [poseM, setPoseM] = useState<PoseMetrics>(NO_POSE)
   const [alert, setAlert] = useState<string | null>(null)
   const [needConsent, setNeedConsent] = useState(false)
   const [err, setErr] = useState('')
@@ -82,6 +86,7 @@ export default function Monitor() {
       startedAt.current = null
     }
     setM(EMPTY)
+    setPoseM(NO_POSE)
     setInf(NO_INF)
     setStatus('idle')
   }
@@ -112,6 +117,7 @@ export default function Monitor() {
         EYES.forEach((i) => dot(i, '#48D9E9'))
         MOUTH.forEach((i) => dot(i, '#6687FF'))
       }
+      const pm = pose.current.update(now, pts ? computePose(pts, c.width, c.height) : null)
       const next = tracker.current.update(now, f ? f.ear : null, f ? f.mar : null, !!f)
       estimator.current.push(now, next.ok, next.closed, next.yawns)
       const r = estimator.current.infer(now, next.longClosure)
@@ -126,6 +132,7 @@ export default function Monitor() {
       if (now - lastPush.current > 200) {
         lastPush.current = now
         setM(next)
+        setPoseM(pm)
         setInf(r)
       }
     }
@@ -160,6 +167,7 @@ export default function Monitor() {
       await v.play()
     }
     tracker.current.reset()
+    pose.current.reset()
     tracker.current.th = thresholdsFor(loadCalibration())
     estimator.current.reset(performance.now())
     resetAlerts()
@@ -187,6 +195,8 @@ export default function Monitor() {
     ['Mouth aspect ratio (MAR)', val(m.mar), ''],
     ['Blinks', on ? String(m.blinks) : '-', ''],
     ['Yawns', on ? String(m.yawns) : '-', ''],
+    ['Head position', !on ? '-' : poseM.label, poseM.changed ? 'text-warn' : ''],
+    ['Head position changes', on ? String(poseM.changes) : '-', ''],
     ['Signal quality', !on ? '-' : Math.round(inf.confidence * 100) + '%', m.ok ? 'text-ok' : 'text-warn'],
     ['PERCLOS-like (30s)', !on ? '-' : inf.perclos === null ? 'INSUFFICIENT DATA' : Math.round(inf.perclos * 100) + '%', ''],
     ['Risk score', !on ? '-' : inf.score === null ? 'INSUFFICIENT DATA' : Math.round(inf.score * 100) + '%', levelCls],
@@ -251,4 +261,5 @@ export default function Monitor() {
     </div>
   )
 }
+
 
