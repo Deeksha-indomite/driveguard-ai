@@ -1,3 +1,5 @@
+﻿import { DEFAULT_TH, type Thresholds } from '../storage/calibrationStore'
+
 export type Metrics = {
   ear: number | null
   mar: number | null
@@ -8,13 +10,10 @@ export type Metrics = {
   ok: boolean
 }
 
-// Uncalibrated demonstration thresholds. Not clinically validated.
-const EAR_CLOSED = 0.21
-const MAR_YAWN = 0.45
-
 export class BlinkTracker {
   blinks = 0
   yawns = 0
+  th: Thresholds = DEFAULT_TH
   private closedSince: number | null = null
   private yawnSince: number | null = null
   private yawnCounted = false
@@ -34,7 +33,7 @@ export class BlinkTracker {
       this.yawnCounted = false
       return { ear: null, mar: null, closed: false, longClosure: false, blinks: this.blinks, yawns: this.yawns, ok: false }
     }
-    const closed = ear < EAR_CLOSED
+    const closed = ear < this.th.earClosed
     if (closed && this.closedSince === null) this.closedSince = t
     if (!closed && this.closedSince !== null) {
       const dur = t - this.closedSince
@@ -43,7 +42,7 @@ export class BlinkTracker {
     }
     const longClosure = closed && this.closedSince !== null && t - this.closedSince >= 1000
 
-    if (mar > MAR_YAWN) {
+    if (mar > this.th.marYawn) {
       if (this.yawnSince === null) this.yawnSince = t
       else if (!this.yawnCounted && t - this.yawnSince >= 1000) {
         this.yawns++
@@ -56,4 +55,3 @@ export class BlinkTracker {
     return { ear, mar, closed, longClosure, blinks: this.blinks, yawns: this.yawns, ok: true }
   }
 }
-
