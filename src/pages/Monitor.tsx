@@ -7,6 +7,8 @@ import { FatigueEstimator, type Inference } from '../services/fatigue/fatigueInf
 import { maybeAlert, resetAlerts } from '../services/alerts/alertService'
 import { readSettings } from '../services/storage/settingsStore'
 import { saveSession } from '../services/storage/sessionStore'
+import { openCamera } from '../services/camera/cameraService'
+import { buildSession } from '../services/fatigue/monitoringSessionService'
 import { DEFAULT_TH, clearCalibration, loadCalibration, median, saveCalibration, thresholdsFor } from '../services/storage/calibrationStore'
 
 const EYES = [33, 160, 158, 133, 153, 144, 362, 385, 387, 263, 373, 380]
@@ -75,10 +77,8 @@ export default function Monitor() {
     setCalibrating(false)
     const t0 = startedAt.current
     if (t0 !== null) {
-      const dur = Math.round((Date.now() - t0) / 1000)
-      if (dur >= 5) {
-        saveSession({ id: t0, durationSec: dur, blinks: tracker.current.blinks, yawns: tracker.current.yawns, alerts: alertCount.current, peakRisk: peak.current })
-      }
+      const rec = buildSession(t0, Date.now(), tracker.current.blinks, tracker.current.yawns, alertCount.current, peak.current)
+      if (rec) saveSession(rec)
       startedAt.current = null
     }
     setM(EMPTY)
@@ -140,15 +140,13 @@ export default function Monitor() {
     }
     setNeedConsent(false)
     setStatus('loading')
-    try {
-      streamRef.current = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false })
-    } catch (e) {
-      setErr((e as DOMException).name === 'NotAllowedError'
-        ? 'Camera permission was denied. Allow it in your browser settings and try again.'
-        : 'Camera is not available on this device.')
+    const cam = await openCamera()
+    if (!cam.ok) {
+      setErr(cam.message)
       setStatus('idle')
       return
     }
+    streamRef.current = cam.stream
     try {
       await initFaceLandmarker()
     } catch {
@@ -253,3 +251,4 @@ export default function Monitor() {
     </div>
   )
 }
+
