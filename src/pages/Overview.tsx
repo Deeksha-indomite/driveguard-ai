@@ -16,7 +16,7 @@ export default function Overview() {
   return (
     <div>
       <h1 className="text-2xl mb-1">Welcome back</h1>
-      <p className="text-muted mb-4">Fatigue-awareness prototype. Not a certified safety or medical system.</p>
+      <p className="text-muted mb-4">Drive Guard is here to help you drive safely.</p>
       <div className="grid gap-3 grid-cols-2 md:grid-cols-4 mb-4">
         {cards.map(([k, v]) => (
           <div key={k} className="panel">
