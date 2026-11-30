@@ -255,7 +255,7 @@ export default function Monitor() {
         ))}
       </div>
       <p className="text-sm text-muted mt-3">
-        Demonstration baseline with uncalibrated thresholds. This is not a trained or validated model and not a safety system.
+        Drive safely
       </p>
     </div>
   )
