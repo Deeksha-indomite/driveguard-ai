@@ -11,6 +11,7 @@ import { HeadPoseTracker, NO_POSE, type PoseMetrics } from '../services/fatigue/
 import { saveSession } from '../services/storage/sessionStore'
 import { openCamera } from '../services/camera/cameraService'
 import { buildSession } from '../services/fatigue/monitoringSessionService'
+import { pushSession } from '../services/sync/syncService'
 import { DEFAULT_TH, clearCalibration, loadCalibration, median, saveCalibration, thresholdsFor } from '../services/storage/calibrationStore'
 
 const EYES = [33, 160, 158, 133, 153, 144, 362, 385, 387, 263, 373, 380]
@@ -82,7 +83,10 @@ export default function Monitor() {
     const t0 = startedAt.current
     if (t0 !== null) {
       const rec = buildSession(t0, Date.now(), tracker.current.blinks, tracker.current.yawns, alertCount.current, peak.current)
-      if (rec) saveSession(rec)
+      if (rec) {
+        saveSession(rec)
+        void pushSession(rec)
+      }
       startedAt.current = null
     }
     setM(EMPTY)
@@ -261,6 +265,7 @@ export default function Monitor() {
     </div>
   )
 }
+
 
 
 
