@@ -210,12 +210,7 @@ export default function Monitor() {
   return (
     <div>
       <h1 className="text-2xl mb-3">Live monitoring</h1>
-      <div className="panel mb-4 border-l-4 border-l-warn">
-        <p className="text-sm text-muted">
-          Browsers cannot guarantee camera access when the tab is hidden or the phone is locked.
-          Mount the phone safely and never use it while driving.
-        </p>
-      </div>
+      
       {alert && (
         <div role="alert" className="panel mb-4 border border-crit text-crit flex justify-between gap-3">
           <span>{alert}</span>
