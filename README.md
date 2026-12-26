@@ -2,7 +2,7 @@
 
 A software-only, offline-first Progressive Web App that uses a phone's front camera to surface possible driver fatigue indicators. **Research prototype - not a certified automotive safety system or medical device.**
 
-Live app: add your Vercel link here.
+Live app: driveguard-ai-dusky.vercel.app
 
 ## Features
 - Live camera monitoring with on-device face landmark tracking (MediaPipe Face Landmarker)
